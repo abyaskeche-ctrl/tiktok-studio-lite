@@ -17,7 +17,12 @@ pub(in crate::app) struct BrowserSourceInput<'a> {
 fn is_browser_source_input(value: &str) -> bool {
     let value = value.trim().trim_matches('"');
     let lower = value.to_ascii_lowercase();
-    let is_html = lower.ends_with(".html") || lower.ends_with(".htm");
+    // A local page may carry "?debug=1" or "#tab" after the file name.
+    let is_html = lower.ends_with(".html")
+        || lower.ends_with(".htm")
+        || [".html?", ".html#", ".htm?", ".htm#"]
+            .iter()
+            .any(|mark| lower.contains(mark));
     let is_drive_path = matches!(value.as_bytes(), [d, b':', b'\\' | b'/', ..] if d.is_ascii_alphabetic());
     value.starts_with("http://")
         || value.starts_with("https://")

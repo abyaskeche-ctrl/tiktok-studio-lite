@@ -17,8 +17,16 @@ const LOCAL_TYPES = {
 };
 const localServers = new Map();
 
+// Splits "page.html?debug=1#x" so the query and hash reach the page, not the file system.
+function splitLocalSuffix(raw) {
+  const s = String(raw || '').trim().replace(/^\x22|\x22$/g, '');
+  const m = /\.html?(?=[?#])/i.exec(s);
+  const cut = m && !/^http/i.test(s) ? m.index + m[0].length : s.length;
+  return [s.slice(0, cut), s.slice(cut)];
+}
+
 function localHtmlPath(raw) {
-  let s = String(raw || '').trim().replace(/^\x22|\x22$/g, '');
+  let s = splitLocalSuffix(raw)[0];
   try {
     if (s.toLowerCase().startsWith('file:')) s = require('node:url').fileURLToPath(s);
   } catch {
@@ -471,7 +479,7 @@ function ensureBrowserSourceSession() {
 async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
     const rawUrl = (payload && payload.url) || layer.sourceKey || '';
     const localFile = localHtmlPath(rawUrl);
-    const validUrl = validateBrowserSourceUrl(localFile ? await serveLocalHtml(localFile) : rawUrl);
+    const validUrl = validateBrowserSourceUrl(localFile ? (await serveLocalHtml(localFile)) + splitLocalSuffix(rawUrl)[1] : rawUrl);
     if (!validUrl) {
       throw new Error('Invalid browser source URL. Paste the full http:// or https:// overlay link.');
     }
