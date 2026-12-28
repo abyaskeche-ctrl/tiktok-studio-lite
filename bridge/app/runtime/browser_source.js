@@ -369,6 +369,10 @@ async function bindCaptureService(pid) {
 function destroyBrowserSource(clientId, options = {}) {
   const deleteFiles = Boolean(options && options.deleteFiles);
   const rec = state.browserWindows.get(clientId);
+  if (rec && rec.keepAlive && !options.force && rec.win && !rec.win.isDestroyed()) {
+    parkBrowserSource(rec);
+    return;
+  }
   if (rec) {
     state.browserWindows.delete(clientId);
     if (rec.captureTimer) {
@@ -445,8 +449,35 @@ function destroyBrowserSource(clientId, options = {}) {
 
 function destroyAllBrowserSources() {
   for (const cid of Array.from(state.browserWindows.keys())) {
-    destroyBrowserSource(cid);
+    destroyBrowserSource(cid, { force: true });
   }
+}
+
+// "Keep running when not shown": the page stays alive (websockets, counters);
+// only its picture and sound are switched off until the source is shown again.
+function parkBrowserSource(rec) {
+  if (rec.parked) return;
+  rec.parked = true;
+  if (rec.idleTimer) {
+    clearInterval(rec.idleTimer);
+    rec.idleTimer = null;
+  }
+  if (rec.wakeRetryTimer) {
+    clearTimeout(rec.wakeRetryTimer);
+    rec.wakeRetryTimer = null;
+  }
+  try {
+    if (!rec.capturePaused) rec.win.webContents.stopCapture();
+  } catch (err) {
+    rec.logDebug(`park stopCapture err=${String(err)}`);
+  }
+  rec.capturePaused = true;
+  try {
+    rec.win.webContents.setAudioMuted(true);
+  } catch (err) {
+    rec.logDebug(`park mute err=${String(err)}`);
+  }
+  rec.logDebug('keep-alive: parked');
 }
 
 let browserSourcePartitionInitialized = false;
@@ -485,8 +516,6 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
     }
     ensureBrowserSourceSession();
     const clientId = String(layer.id || 'browser');
-    destroyBrowserSource(clientId);
-
     const { width: bw, height: bh } = clampBrowserSourceDimensions(
       layer.sourceWidth,
       layer.sourceHeight
@@ -494,6 +523,15 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
     const bfps = Math.max(5, Math.min(60, Math.round(Number(layer.cameraFps) || fps || 30)));
     const muted = Boolean(payload && payload.muted);
     const customCss = String((payload && payload.customCss) || '').trim();
+    const keepAlive = Boolean(payload && payload.keepAlive);
+    const reuseKey = JSON.stringify([rawUrl, bw, bh, bfps, customCss]);
+
+    const kept = state.browserWindows.get(clientId);
+    if (keepAlive && kept && kept.keepAlive && kept.native && kept.reuseKey === reuseKey &&
+        kept.win && !kept.win.isDestroyed()) {
+      return reattachBrowserSource(kept, layer, muted, canvasW, canvasH, fps);
+    }
+    destroyBrowserSource(clientId, { force: true });
 
     const frameDir = path.join(userDataDir, 'browser_frames');
     fs.mkdirSync(frameDir, { recursive: true });
@@ -730,6 +768,11 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
       const rec = {
         win,
         native,
+        keepAlive: keepAlive && native,
+        reuseKey,
+        parked: false,
+        logicalWidth: bw,
+        logicalHeight: bh,
         visualId,
         sourceId: res.sourceId,
         slot: 1,
@@ -890,6 +933,7 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
       };
 
       rec.noteActivity = (reason = 'activity') => {
+        if (rec.parked) return;
         const now = Date.now();
         rec.lastActivityAt = now;
         rec.transparentSince = 0;
@@ -1462,6 +1506,54 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
       uniAttr,
     };
 }
+
+  // Gives a kept-alive page a new MediaSDK visual on the current canvas, without reloading it.
+  async function reattachBrowserSource(rec, layer, muted, canvasW, canvasH, fps) {
+    rec.parked = true;
+    try {
+      if (!rec.capturePaused) rec.win.webContents.stopCapture();
+    } catch (err) {
+      rec.logDebug(`reattach stopCapture err=${String(err)}`);
+    }
+    rec.capturePaused = true;
+    const plan = rec.syncDisplayScale(layer);
+    const uniAttr = buildVisualUniAttrFromLayer(
+      plan.scaled ? { ...layer, sourceWidth: plan.width, sourceHeight: plan.height } : layer,
+      canvasW, canvasH, fps, 8
+    );
+    const res = await callMediaSdk('ls_browser.Create', {
+      visualUniAttr: uniAttr,
+      createParam: {
+        token: electron.webContents.captureServiceName(),
+        captureDll: path.resolve(appDir, '../../capture_service_client.dll'),
+        deviceId: rec.win.webContents.id,
+      },
+    });
+    if (!res?.visualId || res.visualId === '0') throw new Error('No browser visual');
+    await bindCaptureService(Number(state.mediaServerPid));
+    rec.visualId = res.visualId;
+    rec.sourceId = res.sourceId;
+    rec.parked = false;
+    rec.win.webContents.setAudioMuted(muted);
+    rec.noteActivity('reattach');
+    sendEvent('browser.status', { layerId: String(layer.id || 'browser'), state: 'ready' });
+    rec.logDebug('keep-alive: reattached');
+    return {
+      visualId: res.visualId,
+      sourceId: res.sourceId,
+      effectiveType: 8,
+      backend: 'ls_browser',
+      method: 'browser_native',
+      windowParam: null,
+      matchedLive: true,
+      sourceWidth: rec.logicalWidth,
+      sourceHeight: rec.logicalHeight,
+      captureWidth: plan.width,
+      captureHeight: plan.height,
+      captureZoom: plan.zoom,
+      uniAttr,
+    };
+  }
 
   let cameraSessionConfigured = false;
   function ensureCameraCaptureSession() {

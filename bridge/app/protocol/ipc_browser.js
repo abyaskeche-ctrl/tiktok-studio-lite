@@ -492,6 +492,7 @@ function buildSceneLayerSignature(layer) {
       normKind === 'browser' ? String((payload && payload.url) || (layer && layer.sourceKey) || '') : '',
     browserMuted: normKind === 'browser' ? Boolean(payload && payload.muted) : false,
     browserCss: normKind === 'browser' ? String((payload && payload.customCss) || '') : '',
+    browserKeepAlive: normKind === 'browser' && payload && payload.keepAlive ? true : undefined,
     cameraMode: normKind === 'camera'
       ? [Number(layer.sourceWidth) || 1280, Number(layer.sourceHeight) || 720, Number(layer.cameraFps) || 30]
       : undefined,

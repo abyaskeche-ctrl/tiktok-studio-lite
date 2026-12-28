@@ -438,6 +438,13 @@ impl StudioLiteApp {
                                 if ui.checkbox(&mut muted, "Mute browser audio").changed() {
                                     d.payload["muted"] = json!(muted);
                                 }
+                                let mut keep = d.payload["keepAlive"].as_bool().unwrap_or(false);
+                                if ui
+                                    .checkbox(&mut keep, "Keep running when not shown")
+                                    .changed()
+                                {
+                                    d.payload["keepAlive"] = json!(keep);
+                                }
                                 let mut auto = browser_auto_fit_enabled(layer);
                                 if ui
                                     .checkbox(&mut auto, "Auto-fit border to content")
@@ -1411,7 +1418,7 @@ fn apply_decoder_settings(layer: &mut ObsLayer, draft: &ObsLayer) -> bool {
             }
             layer.camera_fps = draft.camera_fps;
             layer.payload["url"] = json!(url);
-            for key in ["muted", "customCss"] {
+            for key in ["muted", "customCss", "keepAlive"] {
                 if let Some(value) = draft.payload.get(key) {
                     layer.payload[key] = value.clone();
                 }
