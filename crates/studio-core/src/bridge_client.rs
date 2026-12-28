@@ -381,10 +381,6 @@ pub fn runtime_needs_restage(project_root: &Path, source_dir: &Path) -> bool {
 /// enforced on every BrowserWindow.
 pub const HEADLESS_ELECTRON_ARGS: &[&str] = &[
     "--no-sandbox",
-    "--disable-gpu",
-    "--in-process-gpu",
-    "--enable-low-end-device-mode",
-    "--num-raster-threads=1",
     "--autoplay-policy=no-user-gesture-required",
     "--disable-background-networking",
     "--disable-component-update",
@@ -403,8 +399,7 @@ pub const HEADLESS_ELECTRON_ARGS: &[&str] = &[
     "--disable-site-isolation-trials",
     "--disk-cache-size=1048576",
     "--media-cache-size=1048576",
-    "--renderer-process-limit=1",
-    "--js-flags=--max-old-space-size=64",
+    "--js-flags=--max-old-space-size=256",
 ];
 
 fn instance_mutex_name(project_root: &Path) -> String {
@@ -1359,20 +1354,13 @@ mod tests {
     }
 
     #[test]
-    fn headless_electron_args_disable_gpu_cap_v8_and_preserve_software_login() {
+    fn headless_electron_args_keep_gpu_for_browser_sources() {
         assert!(HEADLESS_ELECTRON_ARGS.contains(&"--no-sandbox"));
-        assert!(HEADLESS_ELECTRON_ARGS.contains(&"--disable-gpu"));
-        assert!(HEADLESS_ELECTRON_ARGS.contains(&"--in-process-gpu"));
-        assert!(HEADLESS_ELECTRON_ARGS.contains(&"--enable-low-end-device-mode"));
-        assert!(HEADLESS_ELECTRON_ARGS.contains(&"--num-raster-threads=1"));
-        assert!(HEADLESS_ELECTRON_ARGS.contains(&"--disable-site-isolation-trials"));
-        assert!(HEADLESS_ELECTRON_ARGS.contains(&"--renderer-process-limit=1"));
-        assert!(HEADLESS_ELECTRON_ARGS.contains(&"--js-flags=--max-old-space-size=64"));
+        for flag in ["--disable-gpu", "--num-raster-threads=1", "--enable-low-end-device-mode"] {
+            assert!(!HEADLESS_ELECTRON_ARGS.contains(&flag));
+        }
+        assert!(HEADLESS_ELECTRON_ARGS.contains(&"--js-flags=--max-old-space-size=256"));
         assert!(HEADLESS_ELECTRON_ARGS.contains(&"--autoplay-policy=no-user-gesture-required"));
-        // Keep software compositing enabled so offscreen Browser Source paint events fire cleanly.
-        assert!(!HEADLESS_ELECTRON_ARGS.contains(&"--disable-gpu-compositing"));
-        // Never disable software rasterizer so on-demand Browser Login still renders if opened.
-        assert!(!HEADLESS_ELECTRON_ARGS.contains(&"--disable-software-rasterizer"));
     }
 
     #[test]

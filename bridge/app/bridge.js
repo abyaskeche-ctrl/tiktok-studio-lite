@@ -208,7 +208,7 @@ for (const [flag, val] of [
   // Keep bounded disk/media caches and renderer process count without overriding tighter CLI limits.
   ['disk-cache-size', '4194304'],
   ['media-cache-size', '2097152'],
-  ['renderer-process-limit', '2'],
+  ['renderer-process-limit', '8'],
 ]) {
   if (val === null) {
     app.commandLine.appendSwitch(flag);
