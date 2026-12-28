@@ -13,11 +13,22 @@ pub(in crate::app) struct BrowserSourceInput<'a> {
     pub(in crate::app) canvas_h: f32,
 }
 
+/// Web link, or a local .html file (the bridge serves it over 127.0.0.1).
+fn is_browser_source_input(value: &str) -> bool {
+    let value = value.trim().trim_matches('"');
+    let lower = value.to_ascii_lowercase();
+    let is_html = lower.ends_with(".html") || lower.ends_with(".htm");
+    let is_drive_path = matches!(value.as_bytes(), [d, b':', b'\\' | b'/', ..] if d.is_ascii_alphabetic());
+    value.starts_with("http://")
+        || value.starts_with("https://")
+        || (is_html && (lower.starts_with("file:///") || is_drive_path))
+}
+
 pub(in crate::app) fn build_browser_source_layer(
     input: BrowserSourceInput<'_>,
 ) -> Option<ObsLayer> {
-    let url = input.raw_url.trim().to_string();
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
+    let url = input.raw_url.trim().trim_matches('"').to_string();
+    if !is_browser_source_input(&url) {
         return None;
     }
     let bw = input.width.clamp(16, 1920) as f32;
@@ -414,8 +425,7 @@ impl StudioLiteApp {
                             ui.add_space(6.0);
                             ui.checkbox(&mut self.add_source_browser_muted, "Mute browser audio");
                             ui.small("Paste the overlay link. Alerts stay transparent until you send a test from the provider.");
-                            let trimmed = self.add_source_browser_url.trim();
-                            trimmed.starts_with("http://") || trimmed.starts_with("https://")
+                            is_browser_source_input(&self.add_source_browser_url)
                         }
                         LayerKind::AlertBox => {
                             ui.add_space(10.0);

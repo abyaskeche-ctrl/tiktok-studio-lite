@@ -5,6 +5,70 @@ const crypto = require('node:crypto');
 const visuals = require('./visual_sources.js');
 const sceneVisual = require('../protocol/scene_visual.js');
 
+// Local .html files are served from a loopback server so pages never get file:// access.
+const LOCAL_TYPES = {
+  '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
+  '.webp': 'image/webp', '.svg': 'image/svg+xml', '.mp3': 'audio/mpeg', '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg', '.mp4': 'video/mp4', '.webm': 'video/webm',
+  '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf',
+};
+const localServers = new Map();
+
+function localHtmlPath(raw) {
+  let s = String(raw || '').trim().replace(/^\x22|\x22$/g, '');
+  try {
+    if (s.toLowerCase().startsWith('file:')) s = require('node:url').fileURLToPath(s);
+  } catch {
+    return null;
+  }
+  const p = require('node:path');
+  return p.isAbsolute(s) && !/^[\\/][\\/]/.test(s) && /\.html?$/i.test(s) ? p.resolve(s) : null;
+}
+
+async function serveLocalHtml(file) {
+  const fsp = require('node:fs');
+  const p = require('node:path');
+  if (!fsp.existsSync(file)) throw new Error('HTML file not found: ' + p.basename(file));
+  const dir = p.dirname(file);
+  let entry = localServers.get(dir);
+  if (!entry) {
+    const prefix = `/${crypto.randomBytes(16).toString('hex')}/`;
+    const server = http.createServer((req, res) => {
+      const fail = () => { res.writeHead(404); res.end(); };
+      try {
+        const pathname = req.url.split('?')[0];
+        if (req.method !== 'GET' || !pathname.startsWith(prefix)) return fail();
+        const target = p.resolve(dir, decodeURIComponent(pathname.slice(prefix.length)));
+        const rel = p.relative(dir, target);
+        const type = LOCAL_TYPES[p.extname(target).toLowerCase()];
+        if (!type || p.isAbsolute(rel) || rel.split(p.sep).some((x) => x.startsWith('.'))) return fail();
+        fsp.readFile(target, (err, data) => {
+          if (err) return fail();
+          res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+          res.end(data);
+        });
+      } catch {
+        fail();
+      }
+    });
+    entry = new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => {
+        server.unref();
+        resolve(require('node:url').format({
+          protocol: 'http', slashes: true, hostname: '127.0.0.1',
+          port: server.address().port, pathname: prefix,
+        }));
+      });
+    });
+    localServers.set(dir, entry);
+  }
+  return (await entry) + encodeURIComponent(p.basename(file));
+}
+
 const CAMERA_CAPTURE_PARTITION = 'camera-capture';
 const AUTO_FIT_PREVIEW_REFRESH_MS = 2000;
 const PREVIEW_RENAME_RETRY_DELAY_MS = 120;
@@ -406,7 +470,8 @@ function ensureBrowserSourceSession() {
 
 async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
     const rawUrl = (payload && payload.url) || layer.sourceKey || '';
-    const validUrl = validateBrowserSourceUrl(rawUrl);
+    const localFile = localHtmlPath(rawUrl);
+    const validUrl = validateBrowserSourceUrl(localFile ? await serveLocalHtml(localFile) : rawUrl);
     if (!validUrl) {
       throw new Error('Invalid browser source URL. Paste the full http:// or https:// overlay link.');
     }
